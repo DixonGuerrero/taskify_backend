@@ -1,7 +1,6 @@
 package com.taskify.taskifyApi.infrastructure.input.config.security.filter;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.taskify.taskifyApi.infrastructure.input.exception.UnauthorizedException;
 import com.taskify.taskifyApi.infrastructure.input.model.response.ErrorResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;

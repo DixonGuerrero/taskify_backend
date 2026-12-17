@@ -3,7 +3,6 @@ package com.taskify.taskifyApi.application.service;
 import com.taskify.taskifyApi.application.ports.input.ImageServicePort;
 import com.taskify.taskifyApi.application.ports.input.RoleServicePort;
 import com.taskify.taskifyApi.application.ports.input.UserServicePort;
-import com.taskify.taskifyApi.application.ports.output.FileStoragePort;
 import com.taskify.taskifyApi.application.ports.output.UserPersistencePort;
 import com.taskify.taskifyApi.domain.enums.RoleEnum;
 import com.taskify.taskifyApi.domain.exception.image.ImageNotFoundException;

@@ -72,7 +72,7 @@ public class TaskRestAdapter {
     public ResponseEntity<?> addFile(@PathVariable Long id,
                                      @RequestPart("file") MultipartFile file) {
 
-        TaskResponse task = mapper.toTaskResponse(
+        mapper.toTaskResponse(
                 service.addAttachment(
                         mapper.toTask(id), file
                 )

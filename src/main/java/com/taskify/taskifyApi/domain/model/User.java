@@ -1,7 +1,6 @@
 package com.taskify.taskifyApi.domain.model;
 
 import lombok.*;
-import java.util.List;
 
 @Builder
 @Getter

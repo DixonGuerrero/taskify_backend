@@ -120,7 +120,7 @@ public class TaskService implements TaskServicePort {
     @Transactional
     public Task addAttachment(Task taskId, MultipartFile file) {
         Task task = findById(taskId.getId());
-        File uploadedFile = fileServicePort.save(file,
+        fileServicePort.save(file,
                 task.getAssigned().getId(), task);
         return task;
     }
