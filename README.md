@@ -1,10 +1,18 @@
 # Taskify Backend
 
-![Taskify Logo](./assets/Logo.webp)
+![Taskify Logo](./assets/Taskify.svg)
 
-Taskify es una API REST para gestión de proyectos y tareas en equipo: usuarios y roles, proyectos con invitación por código, tareas con prioridad/estado/archivos adjuntos, imágenes de perfil y de proyecto, y notificaciones en tiempo real vía WebSocket.
+![Java](https://img.shields.io/badge/Java-21-007396?logo=openjdk&logoColor=white)
+![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.4.1-6DB33F?logo=springboot&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Driver%20JDBC-4169E1?logo=postgresql&logoColor=white)
+![Architecture](https://img.shields.io/badge/Architecture-Hexagonal-4A5568)
+![License](https://img.shields.io/badge/License-MIT-blue)
 
-Está construida con **arquitectura hexagonal (puertos y adaptadores)**, lo que la hace deliberadamente fácil de adaptar a distintos entornos: el mismo *core* de negocio puede correr con distintos backends de almacenamiento de archivos, distintos motores/instancias de base de datos, o expuesto detrás de HTTP con proveedores de login distintos — sin tocar la lógica de dominio.
+Taskify es una API REST + WebSocket para gestión de proyectos y tareas en equipo: usuarios y roles, proyectos con invitación por código, tareas con prioridad/estado/archivos adjuntos, catálogo de imágenes de perfil y proyecto, y notificaciones en tiempo real.
+
+Está construida con **arquitectura hexagonal (puertos y adaptadores)**, lo que permite cambiar de proveedor de almacenamiento, instancia de base de datos o estrategia de autenticación sin modificar la lógica de dominio.
+
+> 🔗 **Frontend oficial:** [taskify_frontend](https://github.com/DixonGuerrero/taskify_frontend) (Angular 19 + PrimeNG + Tailwind CSS)
 
 ## Tabla de contenidos
 
@@ -13,10 +21,11 @@ Está construida con **arquitectura hexagonal (puertos y adaptadores)**, lo que 
 - [Desacoplamiento en la práctica](#desacoplamiento-en-la-práctica)
 - [Stack tecnológico](#stack-tecnológico)
 - [Cómo ejecutar el proyecto](#cómo-ejecutar-el-proyecto)
+- [Referencia de variables de entorno](#referencia-de-variables-de-entorno)
 - [Configurar la base de datos](#configurar-la-base-de-datos)
 - [Configurar el almacenamiento de archivos](#configurar-el-almacenamiento-de-archivos)
-- [Autenticación](#autenticación)
-- [Mapa de endpoints](#mapa-de-endpoints)
+- [Autenticación y ejemplos de uso](#autenticación-y-ejemplos-de-uso)
+- [Mapa de endpoints y roles](#mapa-de-endpoints-y-roles)
 - [Docker](#docker)
 - [Tests](#tests)
 - [Consideraciones y limitaciones conocidas](#consideraciones-y-limitaciones-conocidas)
@@ -24,19 +33,30 @@ Está construida con **arquitectura hexagonal (puertos y adaptadores)**, lo que 
 
 ## Qué hace la aplicación
 
-- **Autenticación:** registro/login con usuario y contraseña (JWT), o login social con **Google** y **GitHub** (OAuth2). El token viaja como cookie `httpOnly` para clientes web o como header `Authorization: Bearer` para clientes de escritorio/móvil (ver [Autenticación](#autenticación)).
-- **Usuarios y roles:** `ADMIN` y `USER`, con permisos distintos por endpoint (ver `SecurityConfig`).
+- **Autenticación:** registro/login con usuario y contraseña (JWT), o login social opcional con **Google** y **GitHub** (OAuth2). El token viaja como cookie `httpOnly` para clientes web o como header `Authorization: Bearer` para clientes de escritorio/móvil (ver [Autenticación y ejemplos de uso](#autenticación-y-ejemplos-de-uso)).
+- **Usuarios y roles:** `ADMIN` y `USER`, con permisos diferenciados por endpoint y método HTTP (ver `SecurityConfig`).
 - **Proyectos:** creación, edición, borrado, invitación a miembros por código único, límite de 6 miembros por proyecto, estados (`IN_PROGRESS`, `COMPLETED`, `CANCELLED`).
 - **Tareas:** CRUD completo dentro de un proyecto, asignación a un usuario, prioridad (`HIGH`/`MEDIUM`/`LOW`), estado (`PENDING`/`IN_PROGRESS`/`COMPLETED`), archivos adjuntos.
-- **Imágenes:** avatar de usuario e imagen de proyecto, con validación de formato (JPEG/PNG/JPG/WEBP) y tamaño máximo (5MB).
-- **Archivos:** entidad genérica de archivo (usada por tareas e imágenes) con metadata propia (nombre, tamaño, extensión, dueño) y almacenamiento desacoplado del backend concreto.
-- **Notificaciones en tiempo real:** al asignar una tarea se dispara una notificación que se persiste y se empuja por WebSocket (STOMP) al usuario asignado; también hay endpoints REST para consultarlas/marcarlas como leídas.
+- **Imágenes:** catálogo para avatar de usuario e imagen de proyecto, con validación de formato (`JPEG`/`PNG`/`JPG`/`WEBP`) y tamaño máximo (`5MB`).
+- **Archivos:** entidad genérica de archivo (usada por tareas e imágenes) con metadata propia (nombre, tamaño, extensión, dueño) y almacenamiento desacoplado del proveedor concreto.
+- **Notificaciones en tiempo real:** al asignar una tarea se dispara una notificación que se persiste y se empuja por WebSocket (STOMP + SockJS) al usuario asignado; también hay endpoints REST para consultarlas y marcarlas como leídas.
 
 ## Arquitectura hexagonal
 
 El código está organizado en tres capas con una dirección de dependencia estricta (siempre hacia adentro):
 
+```mermaid
+flowchart LR
+    Client["Frontend Angular / Cliente REST"] --> Rest["Input Adapters<br/>REST Controllers + Security + WebSocket"]
+    Rest --> InPorts["Input Ports<br/>(*ServicePort)"]
+    InPorts --> Services["Application Services<br/>(Casos de uso)"]
+    Services --> Domain["Domain<br/>Models, Enums, Exceptions"]
+    Services --> OutPorts["Output Ports<br/>(*PersistencePort, FileStoragePort)"]
+    OutPorts --> Jpa["PostgreSQL<br/>(Spring Data JPA)"]
+    OutPorts --> Storage["File Storage<br/>Local | MinIO | Firebase"]
 ```
+
+```text
 src/main/java/com/taskify/taskifyApi/
 ├── domain/            # Núcleo: modelos, enums, excepciones. Cero dependencias de Spring/JPA.
 ├── application/       # Casos de uso (services) + puertos (interfaces)
@@ -44,23 +64,21 @@ src/main/java/com/taskify/taskifyApi/
 │   ├── ports/output/   -> contratos que el caso de uso necesita del exterior ("qué necesita el negocio")
 │   └── service/        -> implementación de los casos de uso, solo habla con puertos
 └── infrastructure/    # Adaptadores concretos
-    ├── input/          -> controllers REST, seguridad, mappers de entrada/salida HTTP
+    ├── input/          -> controllers REST, seguridad, config WebSocket, mappers HTTP
     └── output/         -> JPA (Postgres), MinIO, Firebase, disco local, email, websocket
 ```
 
-La regla de oro: **`application/service` nunca importa nada de `infrastructure`**, solo interfaces (`ports`). Esto es lo que permite que, por ejemplo, `TaskService` funcione exactamente igual sin importar si las tareas se guardan en Postgres o si las imágenes viven en Firebase, MinIO o el disco local — el service solo conoce `TaskPersistencePort` y `FileStoragePort`, nunca la implementación.
+La regla de oro: **`application/service` nunca importa nada de `infrastructure`**, solo interfaces (`ports`). Ventajas concretas en este repositorio:
 
-Ventajas concretas de este diseño, no solo teóricas:
-
-- **Testear el negocio sin base de datos ni red:** un test de `LocalStorageAdapter` (`src/test/java/.../LocalStorageAdapterTest.java`) corre en milisegundos, sin Spring, sin Postgres, sin mocks de infraestructura pesada.
-- **Cambiar de proveedor sin tocar el dominio:** pasar de MinIO a almacenamiento local fue, literalmente, añadir una clase nueva que implementa `FileStoragePort` — cero cambios en `TaskService`, `ImageService`, controllers o DTOs.
-- **Cero acoplamiento a Spring en el dominio:** `domain/model/*.java` son POJOs planos; se podrían usar en un contexto no-Spring sin cambiar una línea.
+- **Testear sin base de datos ni red:** `LocalStorageAdapterTest` corre en milisegundos sin Spring ni Postgres.
+- **Cambiar de proveedor sin tocar el dominio:** pasar de MinIO a almacenamiento local implicó añadir una clase implementando `FileStoragePort`, sin cambios en `TaskService`, `ImageService`, controllers ni DTOs.
+- **Cero acoplamiento a Spring en el dominio:** `domain/model/*.java` son POJOs planos.
 
 ## Desacoplamiento en la práctica
 
 ### Almacenamiento de archivos — 3 implementaciones intercambiables
 
-El puerto de salida `application/ports/output/FileStoragePort.java` define el contrato mínimo que necesita el negocio:
+El puerto de salida `application/ports/output/FileStoragePort.java` define el contrato mínimo del negocio:
 
 ```java
 public interface FileStoragePort {
@@ -70,33 +88,29 @@ public interface FileStoragePort {
 }
 ```
 
-Hoy existen **tres adaptadores** que lo implementan, seleccionables con una sola variable de entorno (`STORAGE_TYPE`), sin recompilar ni tocar código de negocio:
+Existen **tres adaptadores** seleccionables mediante `STORAGE_TYPE`, sin recompilar ni modificar lógica de negocio:
 
 | `STORAGE_TYPE` | Adaptador | Cuándo usarlo | Infra externa requerida |
 |---|---|---|---|
-| `local` | `LocalStorageAdapter` | Desarrollo/pruebas, proyectos de práctica | Ninguna — guarda en disco y sirve por `/uploads/**` |
-| `minio` (default) | `MinioStorageAdapter` | Self-hosted, staging, producción propia | Un servidor MinIO (o cualquier S3-compatible) |
-| `firebase` | `FirebaseStorageAdapter` | Integración con ecosistema Google/Firebase | Proyecto de Firebase + credenciales de servicio |
+| `local` | `LocalStorageAdapter` | Desarrollo/pruebas y entorno local | Ninguna — guarda en disco y sirve por `/uploads/**` |
+| `minio` (default) | `MinioStorageAdapter` | Self-hosted, staging, producción propia | Servidor MinIO (o compatible con S3) |
+| `firebase` | `FirebaseStorageAdapter` | Ecosistema Google Cloud / Firebase | Proyecto Firebase + clave de cuenta de servicio |
 
-Ver la guía paso a paso de cada uno en [Configurar el almacenamiento de archivos](#configurar-el-almacenamiento-de-archivos).
+Ver la guía paso a paso en [Configurar el almacenamiento de archivos](#configurar-el-almacenamiento-de-archivos).
 
-### Persistencia — misma idea, un adaptador hoy, extensible mañana
+### Persistencia
 
-`application/ports/output/*PersistencePort.java` (uno por entidad: `UserPersistencePort`, `TaskPersistencePort`, etc.) desacopla igual la persistencia. Hoy hay un único adaptador implementado (JPA + Hibernate contra **PostgreSQL**), pero gracias al mismo patrón:
-
-- Puedes apuntar la app a **cualquier instancia de Postgres** (local, un contenedor Docker, un servidor remoto/managed) solo cambiando `URL_DB`/`USER_DB`/`PASSWORD_DB` — no hace falta tocar código.
-- Si en el futuro se necesitara otro motor (MySQL, MongoDB, etc.), el trabajo se limita a escribir un nuevo adaptador que implemente los mismos `*PersistencePort` — el dominio y los services no se enterarían del cambio.
+`application/ports/output/*PersistencePort.java` (`UserPersistencePort`, `TaskPersistencePort`, etc.) desacopla la persistencia mediante un único adaptador actual (Spring Data JPA + Hibernate sobre **PostgreSQL**). Puedes cambiar de instancia de Postgres modificando `URL_DB`/`USER_DB`/`PASSWORD_DB`, o añadir un adaptador para otro motor implementando los mismos puertos.
 
 ## Stack tecnológico
 
 - **Lenguaje / runtime:** Java 21
-- **Framework:** Spring Boot 3.4
+- **Framework:** Spring Boot 3.4.1
 - **Persistencia:** Spring Data JPA + Hibernate, PostgreSQL
-- **Seguridad:** Spring Security 6, JWT (`java-jwt` de Auth0), OAuth2 Client (Google, GitHub)
-- **Tiempo real:** WebSocket + STOMP (`spring-boot-starter-websocket`)
-- **Almacenamiento de archivos:** MinIO client, Firebase Admin SDK, filesystem local
-- **Mapeo objeto-objeto:** MapStruct
-- **Utilidades:** Lombok
+- **Seguridad:** Spring Security 6, JWT (`java-jwt` 4.5.0), OAuth2 Client (Google, GitHub)
+- **Tiempo real:** WebSocket + STOMP (`spring-boot-starter-websocket` + SockJS)
+- **Almacenamiento de archivos:** MinIO (`8.6.0`), Firebase Admin SDK (`9.4.3`), filesystem local
+- **Mapeo y utilidades:** MapStruct (`1.6.3`), Lombok (`1.18.44`)
 - **Build:** Maven (wrapper incluido, `./mvnw`)
 - **Contenerización:** Docker / Docker Compose
 
@@ -107,44 +121,23 @@ Ver la guía paso a paso de cada uno en [Configurar el almacenamiento de archivo
 - JDK 21
 - Maven 3.x (o usar `./mvnw`, incluido)
 - Una instancia de PostgreSQL accesible (local, Docker o remota)
-- Docker (opcional, solo si prefieres correr todo en contenedor)
+- Docker y Docker Compose (opcional, solo si prefieres ejecutar en contenedor)
 
-### 1. Variables de entorno
+### 1. Clonar y configurar variables de entorno
 
-La app se configura **enteramente por variables de entorno** (ver `src/main/resources/application.yml`). Crea un archivo `.env` en la raíz del proyecto (está en `.gitignore`, nunca se commitea) con este contenido de referencia:
-
-```dotenv
-SPRING_PROFILES_ACTIVE=dev
-
-# Base de datos (ver "Configurar la base de datos")
-URL_DB=jdbc:postgresql://localhost:5432/taskify_db
-USER_DB=tu_usuario
-PASSWORD_DB=tu_password
-
-# JWT
-JWT_KEY_SECRET=una-clave-secreta-larga-y-aleatoria
-JWT_EXPIRATION=86400000
-ISSUER_GENERATOR=TASKIFY_APP_BACKEND
-
-# Frontend (usado para CORS, redirect de OAuth2 y WebSocket)
-APP_WEB_URL=http://localhost:4200
-
-# Cookie del JWT
-COOKIE_SECURE=false
-
-# Email (solo binding de config; ver "Limitaciones conocidas")
-EMAIL_USERNAME=...
-EMAIL_PASSWORD=...
-
-# Almacenamiento de archivos — elige uno, ver sección dedicada
-STORAGE_TYPE=local
+```bash
+git clone https://github.com/DixonGuerrero/taskify_backend.git
+cd taskify_backend
+cp .env.example .env
 ```
 
-> ⚠️ **Nada carga `.env` automáticamente** al correr `mvn spring-boot:run` desde terminal (esto no es un proyecto Node con dotenv incluido). Antes de arrancar, expórtalas a tu shell:
+Edita `.env` con tus credenciales de PostgreSQL, clave JWT y proveedor de almacenamiento (`STORAGE_TYPE=local` recomendado para desarrollo). Consulta la [Referencia de variables de entorno](#referencia-de-variables-de-entorno) para ver cada opción.
+
+> ⚠️ **Nada carga `.env` automáticamente** al ejecutar `./mvnw spring-boot:run` desde terminal. Antes de arrancar o correr la suite completa de tests, exporta las variables a tu shell:
 > ```bash
 > set -a && source .env && set +a
 > ```
-> Si usas Docker Compose, esto no es necesario: `docker-compose.yml` ya usa `env_file: .env`.
+> Si usas Docker Compose, `docker-compose.yml` ya carga `.env` con `env_file: .env`.
 
 ### 2. Construir
 
@@ -152,7 +145,7 @@ STORAGE_TYPE=local
 ./mvnw clean install -DskipTests
 ```
 
-> `-DskipTests` porque `mvn install` corre los tests por defecto, y el test de contexto (`TaskifyApiApplicationTests`) necesita una base de datos ya accesible — en este punto todavía no exportaste el `.env`. Es el mismo motivo por el que el `Dockerfile` del proyecto también compila con `-DskipTests`. Para correr los tests de verdad, ver la sección [Tests](#tests) (ahí sí con el `.env` ya cargado).
+> Se usa `-DskipTests` en la compilación inicial porque `TaskifyApiApplicationTests` levanta el contexto completo de Spring y requiere una base de datos accesible con `.env` exportado (mismo motivo por el cual el `Dockerfile` compila con `-DskipTests`). Para correr pruebas, revisa la sección [Tests](#tests).
 
 ### 3. Ejecutar
 
@@ -161,56 +154,80 @@ set -a && source .env && set +a
 ./mvnw spring-boot:run
 ```
 
-o, tras construir el jar:
+O, tras construir el JAR:
 
 ```bash
-java -jar target/taskifyApi-*.jar
+java -jar target/taskifyApi-0.0.1-SNAPSHOT.jar
 ```
 
 La API queda disponible en `http://localhost:8080`.
 
-### 4. Primer arranque: datos semilla
+### 4. Primer arranque: datos semilla y archivos por defecto
 
-En una base de datos vacía, el perfil `dev` incluye un `DataSeeder` (`infrastructure/output/config/DataSeeder.java`) que se ejecuta una sola vez al arrancar (es idempotente: si ya hay datos, no hace nada) y crea:
+En una base de datos vacía, el perfil `dev` ejecuta `DataSeeder` (`infrastructure/output/config/DataSeeder.java`) una única vez (es idempotente: si ya existen roles, no hace nada) y crea en base de datos:
 
 - Los roles `ADMIN` y `USER`.
-- Un usuario administrador de arranque: usuario `admin`, contraseña `Admin123!`.
-- Una imagen de perfil y una imagen de proyecto "placeholder", para que crear usuarios/proyectos funcione desde el primer request sin pasos manuales.
+- El usuario administrador de desarrollo: username `admin`, email `admin@taskify.dev`, contraseña `Admin123!`.
+- Dos **registros** en las tablas de archivos/imágenes (`ImageType.USER` y `ImageType.PROJECT`) apuntando a:
+  - `seed/default-user-avatar.png`
+  - `seed/default-project-image.png`
 
-Esto existe porque, sin al menos un rol `USER` y una imagen de tipo `USER` en la base, **el registro de usuarios falla siempre** (el negocio asume que existen). En `prod` (`ddl-auto: validate`) el seeder no corre — la siembra inicial en ese entorno debe hacerse a propósito.
+> ⚠️ **Importante sobre los archivos físicos:** `DataSeeder` crea únicamente los registros en PostgreSQL; **no copia ni sube los archivos PNG físicos**.
+> - Con `STORAGE_TYPE=local`, asegúrate de colocar ambos archivos en `${LOCAL_STORAGE_DIR}/seed/` (por defecto `./storage-data/seed/default-user-avatar.png` y `./storage-data/seed/default-project-image.png`). Si faltan, el endpoint `/uploads/seed/...` devolverá `404` y las imágenes por defecto se verán rotas en el frontend.
+> - Sin al menos un rol `USER` y una imagen de tipo `USER` en la base de datos, **el registro de nuevos usuarios falla**. En el perfil `prod` (`ddl-auto: validate`) el seeder no corre; los datos iniciales deben sembrarse aparte.
+
+## Referencia de variables de entorno
+
+Configuradas en `src/main/resources/application.yml` y perfiles asociados:
+
+| Variable | Obligatoria | Default | Descripción |
+|---|---|---|---|
+| `SPRING_PROFILES_ACTIVE` | Recomendada | — | `dev` o `prod`; añade `,oauth2` para login social (`dev,oauth2`) |
+| `URL_DB` | Sí | — | URL JDBC de PostgreSQL |
+| `USER_DB` | Sí | — | Usuario de PostgreSQL |
+| `PASSWORD_DB` | Sí | — | Contraseña de PostgreSQL |
+| `JWT_KEY_SECRET` | Sí | — | Clave secreta para firmar/validar JWT |
+| `ISSUER_GENERATOR` | Sí | — | Issuer del token JWT (ej. `TASKIFY_APP_BACKEND`) |
+| `JWT_EXPIRATION` | No | `86400000` | Expiración del token en ms (24 h por defecto) |
+| `COOKIE_SECURE` | No | `false` | `true` en HTTPS (`application-dev.yml` fija `false`; `application-prod.yml` fija `true`) |
+| `APP_WEB_URL` | Sí | — | Origen del frontend para CORS, redirect OAuth2 y WebSocket (ej. `http://localhost:4200`) |
+| `EMAIL_USERNAME` | Sí | — | Requerida por binding de `EmailProperties` (ver [Limitaciones](#consideraciones-y-limitaciones-conocidas)) |
+| `EMAIL_PASSWORD` | Sí | — | Requerida por binding de `EmailProperties` |
+| `STORAGE_TYPE` | No | `minio` | Backend de archivos: `local`, `minio` o `firebase` |
+| `LOCAL_STORAGE_DIR` | Si `local` | `./storage-data` | Directorio local donde se guardan los archivos |
+| `LOCAL_STORAGE_BASE_URL` | Si `local` | `http://localhost:8080/uploads` | URL base pública para construir los enlaces de descarga |
+| `MINIO_URL` | Si `minio` | — | URL del servidor MinIO |
+| `MINIO_ACCESS_KEY` | Si `minio` | — | Access key de MinIO |
+| `MINIO_SECRET_KEY` | Si `minio` | — | Secret key de MinIO |
+| `MINIO_BUCKET` | Si `minio` | — | Nombre del bucket (se crea si no existe) |
+| `MINIO_URL_EXPIRATION` | Si `minio` | `3600` | Segundos de validez de las URLs prefirmadas |
+| `FIREBASE_STORAGE_BUCKET` | Si `firebase` | — | Bucket de Firebase Storage (`*.firebasestorage.app`) |
+| `GOOGLE_AUTH_ID_CLIENT` / `GOOGLE_AUTH_SECRET_CLIENT` | Si perfil `oauth2` | — | Credenciales OAuth2 de Google |
+| `GITHUB_AUTH_ID_CLIENT` / `GITHUB_AUTH_SECRET_CLIENT` | Si perfil `oauth2` | — | Credenciales OAuth2 de GitHub |
 
 ## Configurar la base de datos
 
-Cualquier instancia de PostgreSQL sirve, siempre que quede expresada en estas tres variables:
+Cualquier instancia de PostgreSQL sirve indicando `URL_DB`, `USER_DB` y `PASSWORD_DB`:
 
-```dotenv
-URL_DB=jdbc:postgresql://<host>:<puerto>/<nombre_db>
-USER_DB=<usuario>
-PASSWORD_DB=<password>
-```
-
-Ejemplos:
-
-| Escenario | `URL_DB` |
+| Escenario | Ejemplo de `URL_DB` |
 |---|---|
-| Postgres local (instalado en tu máquina) | `jdbc:postgresql://localhost:5432/taskify_db` |
-| Postgres en Docker (`docker run -p 5432:5432 postgres:17`) | `jdbc:postgresql://localhost:5432/taskify_db` |
-| Postgres remoto/managed | `jdbc:postgresql://mi-host.provider.com:5432/taskify_db` |
+| Postgres local | `jdbc:postgresql://localhost:5432/taskify_db` |
+| Postgres en Docker (`docker run -p 5432:5432 ...`) | `jdbc:postgresql://localhost:5432/taskify_db` |
+| Postgres remoto / managed | `jdbc:postgresql://mi-host.provider.com:5432/taskify_db` |
 
-(Si al conectar contra un servidor remoto ves errores de negociación SSL o timeouts, se puede agregar `?sslmode=<valor>` al final de `URL_DB` — por ejemplo `?sslmode=disable` si el servidor no tiene SSL habilitado, o `?sslmode=require` si lo exige pero no necesitas validar el certificado. Es un parámetro estándar del driver JDBC de PostgreSQL, no algo específico de este proyecto.)
+> Si conectas a un servidor remoto y ves errores de negociación SSL, puedes añadir `?sslmode=require` o `?sslmode=disable` al final de `URL_DB` (parámetro estándar del driver JDBC de PostgreSQL).
 
-El comportamiento del esquema depende del perfil (`SPRING_PROFILES_ACTIVE`):
-
-- `dev` → `ddl-auto: update` (Hibernate crea/ajusta tablas automáticamente, cómodo para desarrollo).
-- `prod` → `ddl-auto: validate` (nunca modifica el esquema; asume que ya existe, vía migraciones gestionadas aparte).
+El manejo del esquema depende del perfil:
+- `dev` → `ddl-auto: update` (Hibernate crea/actualiza tablas automáticamente).
+- `prod` → `ddl-auto: validate` (no altera el esquema; asume tablas previamente creadas).
 
 ## Configurar el almacenamiento de archivos
 
-Elige uno con `STORAGE_TYPE` en tu `.env`. Solo necesitas las variables del backend que elijas.
+Elige el proveedor con `STORAGE_TYPE` en tu `.env`.
 
 ### Opción recomendada para desarrollo: `local`
 
-Sin infraestructura externa — guarda los archivos en disco y los sirve por HTTP.
+Sin dependencias externas: guarda en disco y sirve los archivos vía `/uploads/**`.
 
 ```dotenv
 STORAGE_TYPE=local
@@ -218,9 +235,9 @@ LOCAL_STORAGE_DIR=./storage-data
 LOCAL_STORAGE_BASE_URL=http://localhost:8080/uploads
 ```
 
-Listo. Al arrancar, la carpeta se crea sola y los archivos subidos quedan accesibles en `http://localhost:8080/uploads/<clave>`.
+Al arrancar se crea la carpeta automáticamente y cada archivo queda disponible en `http://localhost:8080/uploads/<clave>`. Recuerda colocar las imágenes semilla en `./storage-data/seed/`.
 
-### `minio` (default, self-hosted / producción propia)
+### `minio` (default en `application.yml`, self-hosted / producción propia)
 
 1. Levanta un servidor MinIO, por ejemplo con Docker:
    ```bash
@@ -228,7 +245,7 @@ Listo. Al arrancar, la carpeta se crea sola y los archivos subidos quedan accesi
      -e MINIO_ROOT_USER=admin -e MINIO_ROOT_PASSWORD=admin12345 \
      minio/minio server /data --console-address ":9001"
    ```
-2. Configura:
+2. Configura en `.env`:
    ```dotenv
    STORAGE_TYPE=minio
    MINIO_URL=http://localhost:9000
@@ -237,45 +254,73 @@ Listo. Al arrancar, la carpeta se crea sola y los archivos subidos quedan accesi
    MINIO_BUCKET=taskify-storage
    MINIO_URL_EXPIRATION=3600
    ```
-   El bucket se crea solo si no existe. Las URLs de descarga son *presigned* y expiran según `MINIO_URL_EXPIRATION` (segundos).
+   El bucket se crea automáticamente si no existe. Las URLs de descarga son prefirmadas (*presigned*) y expiran según `MINIO_URL_EXPIRATION` (en segundos).
 
-### `firebase` (integración con Google Cloud)
+### `firebase` (Google Cloud / Firebase Storage)
 
-1. Crea un proyecto de Firebase y un bucket de Cloud Storage.
-2. Genera una clave de cuenta de servicio (Firebase Console → Configuración del proyecto → Cuentas de servicio) y guárdala como `src/main/resources/firebase/clave_privada.json` (esa ruta está en `.gitignore`, nunca se commitea).
-3. Configura:
+1. Crea un proyecto de Firebase y habilita Cloud Storage.
+2. Genera la clave privada de cuenta de servicio (Firebase Console → Configuración del proyecto → Cuentas de servicio) y guárdala en `src/main/resources/firebase/clave_privada.json` (ruta ignorada en `.gitignore`).
+3. Configura en `.env`:
    ```dotenv
    STORAGE_TYPE=firebase
    FIREBASE_STORAGE_BUCKET=tu-proyecto.firebasestorage.app
    ```
 
-## Autenticación
+## Autenticación y ejemplos de uso
 
-- **Password:** `POST /api/auth/v1/signup` y `POST /api/auth/v1/login` con `{ "username", "password" }`. Devuelven un JWT. Funciona siempre, sin configuración adicional.
-- **OAuth2 (opcional):** login social con Google y GitHub en `/oauth2/authorization/google` y `/oauth2/authorization/github` — crea el usuario automáticamente en el primer login si no existe. Está desactivado por defecto; para activarlo:
-  1. Agrega `GOOGLE_AUTH_ID_CLIENT`, `GOOGLE_AUTH_SECRET_CLIENT`, `GITHUB_AUTH_ID_CLIENT`, `GITHUB_AUTH_SECRET_CLIENT` a tu `.env`.
-  2. Suma el perfil `oauth2` a `SPRING_PROFILES_ACTIVE`, por ejemplo: `SPRING_PROFILES_ACTIVE=dev,oauth2`.
+- **Usuario y contraseña:** `POST /api/auth/v1/signup` y `POST /api/auth/v1/login` devuelven un `AuthResponse` con el JWT.
+- **OAuth2 (opcional):** rutas `/oauth2/authorization/google` y `/oauth2/authorization/github`. Al autenticarse, crea el usuario si no existe, emite la cookie `jwt` y redirige a `${APP_WEB_URL}/auth/callback`. Solo se habilita cuando `oauth2` está incluido en `SPRING_PROFILES_ACTIVE` (`src/main/resources/application-oauth2.yml`).
+- **Transporte del token (`X-Client-Type`):**
+  - `X-Client-Type: WEB` (o sin header): guarda el token en cookie `httpOnly` (`SameSite=Strict`) llamada `jwt`.
+  - `X-Client-Type: DESKTOP`: requiere enviar `Authorization: Bearer <token>` en las peticiones protegidas.
+- **Convención JSON:** todos los DTOs utilizan **snake_case** (`spring.jackson.property-naming-strategy: SNAKE_CASE`), por ejemplo `first_name`, `due_date`, `image_id`.
 
-  Sin el perfil `oauth2` activo, esas rutas simplemente no existen (la app arranca igual y el login por password no se ve afectado). El registro de clientes vive en `src/main/resources/application-oauth2.yml`, separado a propósito del resto de la config para que nunca sea un requisito de arranque.
-- **Cómo enviar el token:** depende del header `X-Client-Type`:
-  - `X-Client-Type: WEB` (o ausente) → el JWT se setea como cookie `httpOnly` llamada `jwt`.
-  - `X-Client-Type: DESKTOP` → el JWT se espera en `Authorization: Bearer <token>`.
-- Los DTOs de entrada/salida usan **snake_case** (`spring.jackson.property-naming-strategy: SNAKE_CASE`): `first_name`, `due_date`, `image_id`, etc., no camelCase.
+### Ejemplos rápidos con `curl`
 
-## Mapa de endpoints
+**1. Login como cliente web (guardando cookie en `cookies.txt`):**
 
-Todas las rutas cuelgan de `/api`. Resumen por recurso (ver los `*RestAdapter` en `infrastructure/input/controller/rest` para el detalle completo de cada uno):
+```bash
+curl -i -c cookies.txt -X POST http://localhost:8080/api/auth/v1/login \
+  -H "Content-Type: application/json" \
+  -d '{"username":"admin","password":"Admin123!"}'
 
-| Recurso | Base | Operaciones |
-|---|---|---|
-| Auth | `/api/auth/v1` | `signup`, `login`, `logout` |
-| Usuarios | `/api/users/v1` | listar (admin), obtener por id, perfil de sesión, actualizar, borrar |
-| Proyectos | `/api/projects/v1` | CRUD, buscar por código de invitación/creador/miembro, agregar miembro |
-| Tareas | `/api/tasks/v1` | CRUD, buscar por proyecto/asignado/estado, adjuntar archivo |
-| Imágenes | `/api/images/v1` | listar, obtener, subir (multipart, admin), borrar (admin) |
-| Archivos | `/api/files/v1` | listar (admin), obtener, subir (multipart, admin), borrar |
-| Notificaciones | `/api/notification/v1` | no leídas por usuario, marcar como leída, marcar todas como leídas |
-| WebSocket | `/api/ws` (STOMP + SockJS) | push de notificaciones a `/user/{userId}/notification` |
+curl -b cookies.txt http://localhost:8080/api/users/v1/session-user
+```
+
+**2. Login como cliente `DESKTOP` (usando Bearer token):**
+
+```bash
+curl -s -X POST http://localhost:8080/api/auth/v1/login \
+  -H "Content-Type: application/json" \
+  -H "X-Client-Type: DESKTOP" \
+  -d '{"username":"admin","password":"Admin123!"}'
+
+# Usa el access_token devuelto:
+curl http://localhost:8080/api/users/v1/session-user \
+  -H "X-Client-Type: DESKTOP" \
+  -H "Authorization: Bearer <TU_ACCESS_TOKEN>"
+```
+
+## Mapa de endpoints y roles
+
+Todos los endpoints REST cuelgan de `/api` (detalle completo en `infrastructure/input/controller/rest/*RestAdapter.java` y `SecurityConfig.java`):
+
+| Recurso | Base | Operaciones principales | Acceso por rol |
+|---|---|---|---|
+| Auth | `/api/auth/v1` | `POST /signup`, `POST /login`, `POST /logout` | `PUBLIC` |
+| OAuth2 | `/oauth2/authorization/*` | Login social con `google` / `github` (requiere perfil `oauth2`) | `PUBLIC` |
+| Archivos públicos (local) | `/uploads/**` | Descarga directa cuando `STORAGE_TYPE=local` | `PUBLIC` |
+| WebSocket | `/api/ws` | Handshake SockJS + STOMP; notificaciones en `/user/{userId}/notification` | `PUBLIC` (handshake) |
+| Usuarios | `/api/users/v1` | `GET /` (listar) | `ADMIN` |
+| | | `GET /{id}`, `GET /session-user`, `PUT /{id}`, `DELETE /{id}` | `ADMIN`, `USER` |
+| Proyectos | `/api/projects/v1` | `GET /` (listar todos) | `ADMIN` |
+| | | `GET /{id}`, `GET /invite-code/{code}`, `GET /creator-id/{id}`, `GET /by-ids`, `GET /by-member/{id}`, `POST /`, `POST /{id}/add-member/{id-member}`, `PUT /{id}`, `DELETE /{id}` | `ADMIN`, `USER` |
+| Tareas | `/api/tasks/v1` | `GET /{id}`, `GET /project/{project-id}`, `GET /assigned/{user-assigned-id}`, `GET /project/{project-id}/status/{status}`, `POST /`, `POST /{id}/add-file`, `PUT /{id}`, `DELETE /{id}` | `ADMIN`, `USER` |
+| Imágenes | `/api/images/v1` | `GET /`, `GET /{id}`, `GET /type/{type}` | `ADMIN`, `USER` |
+| | | `POST /` (multipart: `image`, `metadata`), `DELETE /{id}` | `ADMIN` |
+| Archivos | `/api/files/v1` | `GET /`, `POST /` (multipart: `file`) | `ADMIN` |
+| | | `GET /{id}`, `DELETE /{id}` | `ADMIN`, `USER` |
+| Notificaciones | `/api/notification/v1` | `GET /unread/{userId}`, `POST /mark-as-read/{notificationId}`, `POST /mark-all-as-read/{userId}` | `ADMIN`, `USER` |
 
 ## Docker
 
@@ -283,23 +328,32 @@ Todas las rutas cuelgan de `/api`. Resumen por recurso (ver los `*RestAdapter` e
 docker-compose up --build
 ```
 
-Usa el `.env` de la raíz automáticamente (`env_file: .env`) y expone la API en `http://localhost:80` (mapea el puerto 80 del host al 8080 del contenedor).
+Consideraciones importantes de `docker-compose.yml`:
 
-> Si eliges `STORAGE_TYPE=local` dentro de Docker, los archivos se guardan **dentro del contenedor** y se pierden al recrearlo. Para persistirlos, monta un volumen: añade `volumes: ["./storage-data:/root/storage-data"]` al servicio en `docker-compose.yml`.
+- **Solo levanta la API:** no incluye un contenedor de PostgreSQL. Asegúrate de tener Postgres corriendo y que `URL_DB` en `.env` sea alcanzable desde el contenedor (por ejemplo `jdbc:postgresql://host.docker.internal:5432/taskify_db` en Docker Desktop si Postgres corre en tu máquina).
+- **Puerto expuesto:** mapea el puerto `80` del host al `8080` del contenedor (`http://localhost`). Si conectas el [frontend](https://github.com/DixonGuerrero/taskify_frontend) contra este contenedor, ajusta `API_URL` en el frontend a `http://localhost/api` (y `LOCAL_STORAGE_BASE_URL=http://localhost/uploads` si usas storage local).
+- **Persistencia local:** con `STORAGE_TYPE=local` dentro de Docker, los archivos viven en `/root/storage-data` dentro del contenedor y se pierden al recrearlo. Añade `volumes: ["./storage-data:/root/storage-data"]` al servicio en `docker-compose.yml` para persistirlos en tu host.
 
 ## Tests
 
+**Tests unitarios sin base de datos (corren en milisegundos):**
+
 ```bash
+./mvnw test -Dtest=LocalStorageAdapterTest
+```
+
+**Suite completa (incluye `TaskifyApiApplicationTests`, que requiere `.env` exportado y PostgreSQL disponible):**
+
+```bash
+set -a && source .env && set +a
 ./mvnw test
 ```
 
 ## Consideraciones y limitaciones conocidas
 
-Transparencia sobre el estado actual del proyecto:
-
-- **Email configurado pero no usado:** `EMAIL_USERNAME`/`EMAIL_PASSWORD` son obligatorias por el *binding* de `EmailProperties`, pero ningún caso de uso actual envía correos todavía (el bean `JavaMailSender` existe, no está conectado a ninguna funcionalidad).
-- **Cobertura de tests limitada:** por ahora hay tests unitarios solo para el adaptador de storage local; el resto del negocio (services, controllers) no tiene tests automatizados aún.
-- **Autorización basada en rol, no en pertenencia:** los endpoints validan rol (`ADMIN`/`USER`) pero no verifican si el usuario autenticado es dueño/miembro del recurso que está editando (proyecto, tarea). Tenerlo en cuenta si vas a exponer esto fuera de un entorno de confianza.
+- **Email configurado pero no usado:** `EMAIL_USERNAME` y `EMAIL_PASSWORD` son obligatorias por el *binding* de `EmailProperties`, aunque ningún caso de uso actual envía correos todavía.
+- **Cobertura de tests limitada:** actualmente hay tests unitarios para `LocalStorageAdapter` y el test de carga de contexto (`TaskifyApiApplicationTests`); los services y controllers aún no cuentan con suite unitaria/integración propia.
+- **Autorización por rol, no por pertenencia:** `SecurityConfig` valida roles (`ADMIN`/`USER`), pero los endpoints no verifican si el usuario autenticado es creador o miembro del proyecto/tarea que consulta o modifica. Tenerlo en cuenta antes de desplegar fuera de un entorno de confianza.
 
 ## Licencia
 
